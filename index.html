@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Masjid Check-in</title>
+    <style>
+        :root { --primary: #2c3e50; --accent: #27ae60; --bg: #f4f7f6; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); display: flex; flex-direction: column; align-items: center; padding: 15px; margin: 0; color: var(--primary); }
+        .container { width: 100%; max-width: 450px; }
+        .card { background: white; padding: 25px; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.05); text-align: center; }
+        .status { padding: 15px; border-radius: 8px; font-weight: bold; margin-bottom: 20px; font-size: 1.1rem; border: 1px solid transparent; }
+        .open { background: #e8f5e9; color: #2e7d32; border-color: #c8e6c9; }
+        .closed { background: #ffebee; color: #c62828; border-color: #ffcdd2; }
+        .input-group { text-align: left; margin-bottom: 15px; }
+        label { display: block; font-size: 0.85rem; font-weight: bold; margin-bottom: 5px; color: #666; }
+        input { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; font-size: 16px; }
+        .btn-main { width: 100%; padding: 16px; background: var(--accent); color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 1.1rem; }
+        .btn-main:disabled { background: #ccc; cursor: not-allowed; opacity: 0.7; }
+        table { width: 100%; border-collapse: collapse; background: white; border-radius: 12px; margin-top: 10px; overflow: hidden; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
+        #adminPanel { display: none; background: #333; color: white; padding: 15px; border-radius: 8px; margin-top: 15px; text-align: left; font-size: 0.9rem; }
+        .admin-btn { background: #3498db; color: white; border: none; padding: 8px 12px; border-radius: 4px; cursor: pointer; margin-top: 10px; font-size: 12px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="card">
+        <h2 style="margin:0 0 15px 0;">🕌 Masjid Check-in</h2>
+        <div id="statusBox" class="status">Initializing...</div>
+
+        <form id="appForm">
+            <div id="userFields">
+                <div class="input-group">
+                    <label>Registration (First Time Only)</label>
+                    <input type="text" id="name" placeholder="Full Name" required style="margin-bottom:8px">
+                    <input type="email" id="email" placeholder="Email Address" required style="margin-bottom:8px">
+                    <input type="tel" id="phone" placeholder="Phone Number" required>
+                </div>
+            </div>
+
+            <div class="input-group">
+                <label id="codeLabel">Daily Secret Code</label>
+                <input type="text" id="vCode" maxlength="4" placeholder="Enter 4-digit code" required>
+            </div>
+
+            <button type="submit" id="subBtn" class="btn-main">I came to the Masjid Alhamdulillah</button>
+        </form>
+        
+        <div style="margin-top:25px; color:#bbb; font-size:0.75rem; cursor:pointer; text-decoration: underline;" onclick="toggleAdmin()">Admin Settings</div>
+        
+        <div id="adminPanel">
+            <strong>Today's Codes:</strong>
+            <div id="codeList" style="margin: 10px 0; line-height: 1.6;"></div>
+            <button class="admin-btn" onclick="exportCSV()">Export CSV</button>
+            <button class="admin-btn" style="background:#e74c3c" onclick="resetAppData()">Reset All Data</button>
+        </div>
+    </div>
+
+    <div style="margin-top:30px; width:100%;">
+        <h3 style="text-align:center">🏆 Community Leaderboard</h3>
+        <table id="lbTable">
+            <thead><tr><th>Name</th><th style="text-align:center">Points</th></tr></thead>
+            <tbody id="lbBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    // 1. Configuration
+    const PRAYERS = [
+        { name: "Qiyam al-Layl", start: "02:30", end: "05:30" },
+        { name: "Fajr",    start: "04:25", end: "06:55" },
+        { name: "Dhuhr",   start: "13:04", end: "15:34" },
+        { name: "Asr",     start: "16:53", end: "19:23" },
+        { name: "Maghrib", start: "20:01", end: "22:31" },
+        { name: "Isha",    start: "21:22", end: "23:52" }
+    ];
+
+    // 2. Core Logic: Generate Unpredictable Code
+    function generateSecureCode(prayerName, dateStr) {
+        let input = prayerName + dateStr + "SecretSalt2026"; 
+        let hash = 0;
+        for (let i = 0; i < input.length; i++) {
+            hash = ((hash << 5) - hash) + input.charCodeAt(i);
+            hash |= 0; 
+        }
+        return Math.abs(hash % 10000).toString().padStart(4, '0');
+    }
+
+    // 3. Time Detection (Robust Version)
+    function getActivePrayer() {
+        const now = new Date();
+        const mins = (now.getHours() * 60) + now.getMinutes();
+        
+        // Find prayers where current time is between start and end
+        let active = PRAYERS.find(p => {
+            const [sh, sm] = p.start.split(':').map(Number);
+            const [eh, em] = p.end.split(':').map(Number);
+            const startMins = (sh * 60) + sm;
+            const endMins = (eh * 60) + em;
+            return (mins >= startMins && mins <= endMins);
+        });
+        return active;
+    }
+
+    function refreshUI() {
+        const active = getActivePrayer();
+        const statusBox = document.getElementById('statusBox');
+        const subBtn = document.getElementById('subBtn');
+        const codeLabel = document.getElementById('codeLabel');
+
+        if (active) {
+            const icon = active.name === "Qiyam al-Layl" ? "🌙 " : "🕌 ";
+            statusBox.innerText = icon + active.name + " Time";
+            statusBox.className = "status open";
+            subBtn.disabled = false;
+            codeLabel.innerText = "Enter Code for " + active.name;
+        } else {
+            statusBox.innerText = "Check-in Closed";
+            statusBox.className = "status closed";
+            subBtn.disabled = true;
+            codeLabel.innerText = "Daily Secret Code";
+        }
+    }
+
+    // 4. Persistence & Table Rendering
+    window.onload = () => {
+        const saved = JSON.parse(localStorage.getItem('masjidUserV6'));
+        if (saved) {
+            document.getElementById('name').value = saved.name;
+            document.getElementById('email').value = saved.email;
+            document.getElementById('phone').value = saved.phone;
+            document.getElementById('userFields').style.display = 'none';
+        }
+        refreshUI();
+        renderTable();
+    };
+
+    function renderTable() {
+        const data = JSON.parse(localStorage.getItem('masjidPointsV6') || '{}');
+        const sorted = Object.values(data).sort((a,b) => b.pts - a.pts);
+        document.getElementById('lbBody').innerHTML = sorted.map(u => `
+            <tr><td><b>${u.name}</b></td><td style="text-align:center">${u.pts}</td></tr>
+        `).join('');
+    }
+
+    // 5. Form Submission
+    document.getElementById('appForm').onsubmit = function(e) {
+        e.preventDefault();
+        const active = getActivePrayer();
+        if (!active) return;
+
+        const today = new Date().toDateString();
+        const correctCode = generateSecureCode(active.name, today);
+        const enteredCode = document.getElementById('vCode').value.trim();
+
+        if (enteredCode !== correctCode) {
+            alert("❌ Incorrect Code for " + active.name);
+            return;
+        }
+
+        const user = {
+            name: document.getElementById('name').value.trim(),
+            email: document.getElementById('email').value.trim(),
+            phone: document.getElementById('phone').value.trim()
+        };
+
+        // Save user login
+        localStorage.setItem('masjidUserV6', JSON.stringify(user));
+
+        // Save points
+        let pointsData = JSON.parse(localStorage.getItem('masjidPointsV6') || '{}');
+        const userKey = user.name + user.phone;
+
+        if (pointsData[userKey] && pointsData[userKey].lastD === today && pointsData[userKey].lastP === active.name) {
+            alert("Already registered for " + active.name + " today!");
+            return;
+        }
+
+        if (!pointsData[userKey]) pointsData[userKey] = { ...user, pts: 0 };
+        pointsData[userKey].pts += 1;
+        pointsData[userKey].lastD = today;
+        pointsData[userKey].lastP = active.name;
+
+        localStorage.setItem('masjidPointsV6', JSON.stringify(pointsData));
+        
+        alert("Alhamdulillah! Record added.");
+        document.getElementById('vCode').value = '';
+        document.getElementById('userFields').style.display = 'none';
+        renderTable();
+    };
+
+    // 6. Admin Functions
+    function toggleAdmin() {
+        const panel = document.getElementById('adminPanel');
+        const isVisible = panel.style.display === 'block';
+        panel.style.display = isVisible ? 'none' : 'block';
+        
+        if (!isVisible) {
+            const today = new Date().toDateString();
+            document.getElementById('codeList').innerHTML = PRAYERS.map(p => 
+                `<div>${p.name}: <b>${generateSecureCode(p.name, today)}</b></div>`
+            ).join('');
+        }
+    }
+
+    function exportCSV() {
+        const data = JSON.parse(localStorage.getItem('masjidPointsV6') || '{}');
+        let csv = "Name,Email,Phone,Total Points\n";
+        Object.values(data).forEach(u => {
+            csv += `"${u.name}","${u.email}","${u.phone}",${u.pts}\n`;
+        });
+        const blob = new Blob([csv], {type:'text/csv'});
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'Masjid_Attendance_Report.csv';
+        a.click();
+    }
+
+    function resetAppData() {
+        if(confirm('This will delete ALL points and user data. Are you sure?')) {
+            localStorage.clear();
+            location.reload();
+        }
+    }
+
+    setInterval(refreshUI, 10000); // Update every 10 seconds
+</script>
+
+</body>
+</html>
